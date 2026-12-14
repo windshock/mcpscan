@@ -24,6 +24,9 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
 
+      - name: Verify the published benchmark from the checkout
+        run: python -m unittest -v runner.tests.test_published_benchmark
+
       - name: Install mcp-guard (with cisco extras)
         run: |
           python -m pip install --upgrade pip

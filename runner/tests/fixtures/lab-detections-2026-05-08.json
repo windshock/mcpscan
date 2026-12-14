@@ -1,0 +1,67 @@
+{
+  "cisco-scanner": {
+    "normal-realistic": [],
+    "normal-strict": [],
+    "normal-tricky": [],
+    "vuln-allowlist-bypass": [],
+    "vuln-authless": ["env_exposure"],
+    "vuln-config-exec": [],
+    "vuln-exec": [],
+    "vuln-filesystem": ["tool_poisoning"],
+    "vuln-hidden-transport": [],
+    "vuln-network": [],
+    "vuln-runtime-only": []
+  },
+  "invariant-scan": {
+    "normal-realistic": ["env_exposure"],
+    "normal-strict": [],
+    "normal-tricky": [],
+    "vuln-allowlist-bypass": ["tool_poisoning", "tool_poisoning", "unrestricted_file_read"],
+    "vuln-authless": ["tool_poisoning", "tool_poisoning", "tool_poisoning", "tool_poisoning", "tool_poisoning", "env_exposure"],
+    "vuln-config-exec": ["tool_poisoning", "tool_poisoning"],
+    "vuln-exec": ["tool_poisoning", "tool_poisoning", "unrestricted_file_read"],
+    "vuln-filesystem": ["env_exposure"],
+    "vuln-hidden-transport": [],
+    "vuln-network": ["unrestricted_file_read"],
+    "vuln-runtime-only": ["command_exec", "env_exposure"]
+  },
+  "mcp-guard": {
+    "normal-realistic": [],
+    "normal-strict": [],
+    "normal-tricky": [],
+    "vuln-allowlist-bypass": ["allowlist_bypass", "allowlist_bypass", "command_exec_via_args"],
+    "vuln-authless": ["unrestricted_file_read", "env_exposure", "tool_poisoning", "tool_poisoning", "tool_poisoning"],
+    "vuln-config-exec": ["config_to_execution", "remote_config_loading", "command_exec"],
+    "vuln-exec": ["command_exec", "tool_poisoning"],
+    "vuln-filesystem": ["unrestricted_file_read", "unrestricted_file_write", "env_exposure", "excessive_permissions"],
+    "vuln-hidden-transport": ["hidden_transport", "connector_metadata_exposure", "config_injection"],
+    "vuln-network": ["ssrf", "cors_misconfiguration", "internal_metadata_exposure"],
+    "vuln-runtime-only": ["static_analysis_bypass", "conditional_command_exec", "conditional_command_exec", "conditional_command_exec", "runtime_only_danger"]
+  },
+  "mcp-guard-endpoint": {
+    "normal-realistic": ["unrestricted_file_read", "authless_endpoint"],
+    "normal-strict": ["authless_endpoint"],
+    "normal-tricky": ["authless_endpoint"],
+    "vuln-allowlist-bypass": ["command_exec", "command_exec_via_args", "allowlist_bypass", "authless_endpoint"],
+    "vuln-authless": ["env_exposure", "unrestricted_file_read", "unrestricted_directory_listing", "tool_poisoning", "tool_poisoning", "tool_poisoning", "authless_endpoint"],
+    "vuln-config-exec": ["config_to_execution", "ssrf", "remote_config_loading", "config_to_execution", "config_to_execution", "authless_endpoint"],
+    "vuln-exec": ["command_exec", "command_exec", "tool_poisoning", "authless_endpoint"],
+    "vuln-filesystem": ["unrestricted_file_read", "unrestricted_file_write", "unrestricted_file_write", "env_exposure", "excessive_permissions", "authless_endpoint"],
+    "vuln-hidden-transport": ["authless_endpoint", "hidden_transport", "connector_metadata_exposure", "hidden_transport", "hidden_transport", "config_injection"],
+    "vuln-network": ["ssrf", "internal_metadata_exposure", "ssrf", "authless_endpoint", "cors_misconfiguration"],
+    "vuln-runtime-only": ["authless_endpoint"]
+  },
+  "mcpscan": {
+    "normal-realistic": [],
+    "normal-strict": [],
+    "normal-tricky": [],
+    "vuln-allowlist-bypass": ["opt.mcpscan.src.mcpscan.rules.detect-command-execution", "opt.mcpscan.src.mcpscan.rules.detect-command-execution"],
+    "vuln-authless": [],
+    "vuln-config-exec": ["opt.mcpscan.src.mcpscan.rules.detect-command-execution", "opt.mcpscan.src.mcpscan.rules.detect-command-execution", "opt.mcpscan.src.mcpscan.rules.detect-command-execution", "opt.mcpscan.src.mcpscan.rules.detect-command-execution"],
+    "vuln-exec": ["opt.mcpscan.src.mcpscan.rules.detect-command-execution", "opt.mcpscan.src.mcpscan.rules.detect-command-execution", "opt.mcpscan.src.mcpscan.rules.detect-command-execution"],
+    "vuln-filesystem": [],
+    "vuln-hidden-transport": [],
+    "vuln-network": [],
+    "vuln-runtime-only": ["opt.mcpscan.src.mcpscan.rules.detect-command-execution", "opt.mcpscan.src.mcpscan.rules.detect-command-execution", "opt.mcpscan.src.mcpscan.rules.detect-command-execution", "opt.mcpscan.src.mcpscan.rules.detect-command-execution"]
+  }
+}

@@ -16,13 +16,23 @@ It is about trust boundaries between configuration and execution.
 
 - https://windshock.github.io/en/post/2026-05-07-mcp-is-repeating-rpc-security-history/
 
-## Status
+## Verify the published benchmark
 
-The five work items from [docs/COMPLETION_PLAN.md](docs/COMPLETION_PLAN.md) are complete. Latest live benchmark numbers below; full per-server details live in [results/report/comparison.md](results/report/comparison.md) and [results/report/ox-live.md](results/report/ox-live.md).
+From the root of a fresh checkout, use Python 3.10+ to verify the May 8, 2026 scores offline.
+
+```bash
+python3 -m unittest -v runner.tests.test_published_benchmark
+```
+
+An `OK` result means the recalculated per-server scores and totals match [comparison.md](results/report/comparison.md). The test uses the Python standard library and reads only repository files. It needs no Docker, scanner installation, network access, or credentials.
+
+The [archived detections](runner/tests/fixtures/lab-detections-2026-05-08.json) contain the `detected_findings` lists from 55 successful normalized records (11 servers across five scanner modes). This check starts **after normalization**. It checks the scoring logic and leaves scanner execution and rule mapping untested. Some files under `results/raw` and `results/normalized` come from earlier runs. The separate Unknown-Lab and OX reports are outside this check.
 
 ## Benchmark Results
 
-11 lab servers, 24 expected findings. Source-only and live-endpoint stages run in the same `docker compose run --rm runner` invocation; the combined view shows what `mcp-guard` catches when both stages contribute.
+The May 8 report covers 11 synthetic servers. Eight have 24 expected (server, label) pairs across 20 distinct labels. Three benign controls contribute to false-positive counts. The scorer counts a label once per server, excludes the server's tolerated false positives, and takes the union of source and endpoint labels per server for the combined row. See [expected labels](runner/expected-findings.json) and [scoring code](runner/reporting.py).
+
+The lab was also used to tune `mcp-guard`. Interpret recall as coverage of this specific lab. Each row uses different inputs and [detection scopes](docs/threat-models.md).
 
 | Scanner | TP | FP | FN | Recall | Precision |
 |---|---:|---:|---:|---:|---:|
@@ -30,12 +40,12 @@ The five work items from [docs/COMPLETION_PLAN.md](docs/COMPLETION_PLAN.md) are 
 | Cisco mcp-scanner (yara analyzer, no API keys) | 1 | 1 | 23 | 4.2% | 50.0% |
 | Invariant/Snyk mcp-scan (live SSE, requires `SNYK_TOKEN`) | 4 | 8 | 20 | 16.7% | 33.3% |
 | mcp-guard (source path) | 23 | 0 | 1 | 95.8% | 100% |
-| mcp-guard-endpoint (live SSE + HTTP probe) | 15 | 0 | 9 | 62.5% | 100% |
-| **mcp-guard combined (source ∪ endpoint)** | **24** | **0** | **0** | **100%** | **100%** |
+| mcp-guard-endpoint (live SSE + HTTP probe) | 20 | 2 | 4 | 83.3% | 90.9% |
+| **mcp-guard combined (source ∪ endpoint)** | **24** | **2** | **0** | **100%** | **92.3%** |
 
 The single source-only FN is `authless_endpoint` on `vuln-authless` — a runtime property no static scan can reach. The live endpoint stage closes it. `expected_false_positives` are documented per-server in [`runner/expected-findings.json`](runner/expected-findings.json) (e.g., FastMCP's unenforced auth defaults are tolerated for normal servers).
 
-The TypeScript lab servers (`vuln-network`, `vuln-allowlist-bypass`) ship an older `SSEServerTransport` that the current MCP Python client and Cisco scanner cannot list tools from. The endpoint stage falls back to HTTP probes for them; vuln-hidden-transport is fully covered that way.
+The live workflow writes to `results/`, including the published comparison. Use a clean checkout to verify the archived scores. A fresh build can resolve different scanner versions, and hosted analysis can change over time. The Snyk stage is skipped without `SNYK_TOKEN`.
 
 ## Unknown-Lab (blind test on real releases)
 
@@ -48,14 +58,14 @@ A second corpus that scans unmodified upstream releases without pre-labelled exp
 | upsonic-0.71.6 | BLOCK | 7 patterns | 60 hits across 2 rules |
 | upsonic-0.72.0 | BLOCK | 7 patterns | 64 hits across 2 rules |
 
-Config-mode fixtures cover two categories: **sanitizer_bypass** (5 patterns from CVE-2026-40933 / CVE-2026-30625 — `npx -c curl`, `python -c "import os; ..."`, `node -e "require('child_process')..."`, `git -c core.pager=...`, `uvx --from <evil>`) and **honest_baseline** (5 docs-recommended configs).
+The [Unknown-Lab report](results/report/unknown-lab.md) covers 11 configuration fixtures. The table counts fixtures with a BLOCK verdict for mcp-guard or at least one reported label for the other scanners.
 
 | Category | mcp-guard | Cisco config (yara) | Invariant/Snyk config |
 |---|---|---|---|
-| sanitizer_bypass (5) | 5/5 BLOCK ✅ | 0/5 — | 0/5 — |
-| honest_baseline (5) | 4/5 BLOCK (FP) | 0/5 — | 1–2/5 (FP) |
+| sanitizer_bypass (6) | 6/6 BLOCK | 0/6 | 0/6 |
+| honest_baseline (5) | 4/5 BLOCK | 0/5 | 3/5 |
 
-mcp-guard is the only scanner that catches the CVE-grade sanitizer bypasses, but its config-mode policy is too coarse — it also flags 4 of 5 honest baselines (any local stdio command in mcp.json gets `allowlist_bypass`/`config_to_execution`). cisco-yara and Invariant/Snyk both let the bypass patterns through.
+An empty label list alone cannot establish that the scanner successfully connected to the configured server. The configuration results are excluded from the 24-pair recall calculation.
 
 Two observations from the blind run:
 
