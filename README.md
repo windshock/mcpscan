@@ -194,6 +194,9 @@ The image at `ghcr.io/windshock/mcp-guard` ships with cisco-mcp-scanner preinsta
 For evaluating multiple scanners side by side on the 11-server vulnerability lab — the workflow this repo was built around.
 
 ```bash
+# From a fresh clone; use only lab-only tokens in .env
+cp .env.example .env
+
 # Start the lab in the background
 docker compose up --build -d
 
@@ -226,7 +229,8 @@ The default runner includes OX and Unknown-Lab config scans. Snyk config mode us
 ## Recommended Workflow
 
 ```bash
-# 1) Bring up the local MCP lab
+# 1) From a fresh clone, configure lab-only tokens and bring up the lab
+cp .env.example .env
 docker compose up --build -d
 
 # 2) (Optional) fetch unknown-lab fixtures (Flowise + Upsonic real releases)
