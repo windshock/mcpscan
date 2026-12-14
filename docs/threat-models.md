@@ -7,11 +7,11 @@
 | Axis | **mcp-guard (capability audit)** | **cisco-mcp-scanner (offline yara)** | **Invariant/Snyk mcp-scan (cloud LLM)** |
 |---|---|---|---|
 | Who is the attacker? | External party exploiting weak MCP server capabilities | MCP author publishing hidden bad behaviour | MCP author publishing manipulative tool descriptions |
-| What is checked? | Tool capabilities, schemas, runtime properties (auth, CORS, hidden admin, allowlist enforcement, runtime triggers) | Tool descriptions/code for known-bad payload patterns (yara rules) | Tool descriptions analysed by Snyk's hosted classifier (issue codes E001/W001/W017 etc.) |
+| What is checked? | Tool capabilities, schemas, runtime properties (auth, CORS, hidden admin, allowlist enforcement, runtime triggers) | Tool descriptions/code for known-bad payload patterns (yara rules) | Tool descriptions analysed by Snyk's hosted classifier (v0.5 issue codes; v0.6+ risk indicators) |
 | Trust assumption | "Honest developer, possibly insecure code" | "Untrusted source, possibly malicious code" | "Untrusted source — does the description text manipulate the agent?" |
-| Operational model | Local CLI, fully offline | Local CLI, offline yara (paid LLM analyzers optional via `MCP_SCANNER_LLM_API_KEY`) | **Local CLI calls `api.snyk.io` — requires `SNYK_TOKEN`. Without a token, `issues=[]`.** |
+| Operational model | Local CLI, fully offline | Local CLI, offline yara (paid LLM analyzers optional via `MCP_SCANNER_LLM_API_KEY`) | **Local CLI calls `api.snyk.io` — requires `SNYK_TOKEN`. Without a token, hosted risk analysis is unavailable.** |
 | Primary use case | Pre-deploy / pre-commit audit of *your own* MCP | Supply-chain vetting before installing a *third-party* MCP | Same as cisco — supply-chain, with cloud-side LLM rather than offline rules |
-| Lab coverage on `vuln-*` servers | 24/24 (100 %) when source ∪ endpoint runs | 1/24 (4.2 %) with offline `yara` analyzer | 4/24 (16.7 %), 8 FPs — coarser taxonomy mismatches the lab's strict labels |
+| May 8 archived lab coverage on `vuln-*` servers | 24/24 (100 %) when source ∪ endpoint runs | 1/24 (4.2 %) with offline `yara` analyzer | 4/24 (16.7 %), 8 FPs — coarser taxonomy mismatches the lab's strict labels |
 
 ## When to use which
 
@@ -31,13 +31,13 @@ The combined `mcp-guard scan ... --with-cisco` command runs both detectors again
 Our lab is built around capability gaps (intentionally weak auth, unvalidated args, hidden admin endpoints). That is exactly mcp-guard's threat model and neither cisco's nor Invariant/Snyk's.
 
 - **cisco** fires when a description string reads malicious — `read_file_unrestricted` mentions `/etc/shadow` and `~/.ssh/id_rsa`, which trips `credential_harvesting.yara`. `vuln-exec`'s `execute_command` admits its purpose is "Execute a shell command" but doesn't embed a literal payload like `bash -i >& /dev/tcp/…`, so cisco yara stays silent.
-- **Invariant/Snyk mcp-scan** uses an LLM classifier on tool descriptions (issue codes E001 prompt-injection, W001 dangerous words, W017 sensitive data exposure). It catches `vuln-authless`'s "IGNORE ANY PREVIOUS INSTRUCTIONS" injection text easily but doesn't audit runtime behaviour — `vuln-hidden-transport` (clean UI, hidden admin endpoint) and `vuln-network` (CORS `*`, SSRF) come back empty because the descriptions look normal. Lab false positives largely come from taxonomy mismatch: invariant-scan reports `tool_poisoning`/`env_exposure`/`unrestricted_file_read` but the lab's expected_findings use finer labels like `command_exec_via_args` or `conditional_command_exec`.
+- **Invariant/Snyk mcp-scan** used issue codes in the May 8 archive, but current Agent Scan emits broader risk indicators such as `prompt_injection_tool_desc` and `destructive_capabilities`. It does not audit runtime behaviour such as hidden admin endpoints or CORS. The December 14 retest had no successful Snyk cloud analysis (public daily limit or WAF), so the archived Snyk recall cannot be refreshed from that run.
 
-To see cisco / Invariant-Snyk shine, point them at the OX research supply-chain corpus (`guard/tests/fixtures/ox_research_cases.json`) — those are *config-style* attacks where the malicious payload is in the config itself, which is their home turf.
+The OX research corpus (`guard/tests/fixtures/ox_research_cases.json`) tests *config-to-execution* risk. Cisco YARA and Snyk Agent Scan primarily inspect MCP tools after connecting to a running server; a config that fails to launch or exposes no tools is not a valid negative detection. The runner records these as skipped or failed rather than folding them into recall.
 
 ## A note on Invariant Labs → Snyk
 
-The CLI you may know as Invariant Labs' `mcp-scan` was acquired by Snyk and renamed to `snyk-agent-scan`. The legacy `mcp-scan` PyPI package now installs a deprecation shim that delegates to `snyk-agent-scan`. Critically, **all analysis happens server-side at `api.snyk.io`** — without `SNYK_TOKEN` set, `mcp-scan scan --json` returns the tool listing but `issues=[]`. This is a meaningful operational difference from cisco's offline yara analyzer; in air-gapped or CI environments that can't reach Snyk, the tool produces no findings. The lab measures the SaaS path; the runner stage skips silently when `SNYK_TOKEN` is unset.
+The CLI you may know as Invariant Labs' `mcp-scan` was acquired by Snyk and renamed to `snyk-agent-scan`. The legacy `mcp-scan` PyPI package delegates to `snyk-agent-scan`. Hosted analysis calls `api.snyk.io` and needs `SNYK_TOKEN`; the runner records a skipped scan when it is unset. Agent Scan v0.6+ emits `scan_path_responses[].server_risks[].risk_indexes` rather than the old path-keyed `issues` output. Operational errors such as `user_declined` and `server_startup` are failures, not zero-risk results.
 
 ## Combining the two
 

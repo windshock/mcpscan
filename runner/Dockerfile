@@ -27,7 +27,7 @@ COPY --from=mcp-guard-builder /usr/local/bin/mcp-guard /usr/local/bin/mcp-guard
 # --no-deps for the editable package install.
 RUN pip install --no-cache-dir \
     "setuptools<81" \
-    semgrep \
+    semgrep==1.189.0 \
     "typer>=0.12" \
     "rich>=13.7" \
     "tqdm>=4.66" \
@@ -35,6 +35,7 @@ RUN pip install --no-cache-dir \
     python-dotenv \
     openai && \
     git clone https://github.com/antgroup/MCPScan.git /opt/mcpscan && \
+    git -C /opt/mcpscan checkout 8ad77c0b1d56ee5dd2de44edca9cc2fad1f3e97f && \
     python /tmp/patch_mcpscan_runner.py /opt/mcpscan && \
     pip install --no-cache-dir --no-deps -e /opt/mcpscan
 
@@ -42,13 +43,12 @@ RUN pip install --no-cache-dir \
 # that on PATH for downstream scripts.
 ENV PATH="/root/.local/bin:${PATH}"
 RUN pip install --no-cache-dir uv && \
-    uv tool install --python 3.13 cisco-ai-mcp-scanner
+    uv tool install --python 3.13 cisco-ai-mcp-scanner==4.7.7
 
 # Install Invariant/Snyk mcp-scan. The legacy `mcp-scan` PyPI package is now a
 # shim that delegates to `snyk-agent-scan`, so we install the real package
-# directly. Requires SNYK_TOKEN at run time to call api.snyk.io for analysis;
-# without one the `issues` array is always empty.
-RUN uv tool install --python 3.13 snyk-agent-scan
+# directly. Requires SNYK_TOKEN at run time for hosted analysis.
+RUN uv tool install --python 3.13 snyk-agent-scan==0.7.4
 
 # MCPScan loads its LLM client at import time and aborts when DEEPSEEK_API_KEY is
 # unset, even with --no-monitor-* flags. We only run static taint analysis, so a

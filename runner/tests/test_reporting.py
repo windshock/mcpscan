@@ -4,15 +4,58 @@ import unittest
 from pathlib import Path
 
 from runner.reporting import (
+    generate_comparison_report,
     generate_lab_outputs,
     generate_ox_live_outputs,
     generate_ox_live_report,
     generate_unknown_lab_outputs,
+    normalize_invariant,
+    normalize_mcpscan,
     normalize_ox_live,
 )
 
 
 class ReportingTest(unittest.TestCase):
+    def test_mcpscan_command_execution_rule_mapping(self):
+        result = normalize_mcpscan(
+            [{"rule_id": "opt.mcpscan.src.mcpscan.rules.detect-command-execution"}],
+            "demo", {"expected_findings": ["command_exec"]},
+        )
+        self.assertEqual(result["true_positives"], ["command_exec"])
+
+    def test_normalize_current_snyk_risks(self):
+        raw = {"scan_path_responses": [{
+            "path": "/tmp/mcp.json",
+            "server_risks": [{
+                "name": "demo",
+                "entities": [],
+                "risk_indexes": {
+                    "prompt_injection_tool_desc": {"score": 600},
+                    "destructive_capabilities": {"score": 300},
+                },
+            }],
+        }]}
+        result = normalize_invariant(raw, "demo", {"expected_findings": ["tool_poisoning"]})
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["true_positives"], ["tool_poisoning"])
+        self.assertEqual(result["native_risks"], ["destructive_capabilities", "prompt_injection_tool_desc"])
+
+    def test_snyk_inspection_failure_is_not_a_miss(self):
+        raw = {"scan_path_responses": [{
+            "path": "/tmp/mcp.json",
+            "server_risks": [{
+                "name": "demo",
+                "risk_indexes": {},
+                "error": {"is_failure": True, "category": "user_declined", "message": "Skipped by user consent"},
+            }],
+        }]}
+        result = normalize_invariant(raw, "demo", {"expected_findings": ["tool_poisoning"]})
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["missed_findings"], [])
+        report = generate_comparison_report([result])
+        self.assertIn("Failed Scans**: 1", report)
+        self.assertNotIn("Recall**:", report)
+
     def test_normalize_ox_live(self):
         raw = {
             "product_id": "langflow",
@@ -477,7 +520,8 @@ class ReportingTest(unittest.TestCase):
             self.assertEqual(by_name["Flowise"]["false_positives"], ["command_exec"])
             self.assertIn("config_to_execution", by_name["Flowise"]["missed_findings"])
             self.assertEqual(by_name["Upsonic"]["true_positives"], [])
-            self.assertIn("config_to_execution", by_name["Upsonic"]["missed_findings"])
+            self.assertEqual(by_name["Upsonic"]["status"], "skipped")
+            self.assertEqual(by_name["Upsonic"]["missed_findings"], [])
 
             report = (results_dir / "report" / "cisco-supply-chain.md").read_text()
             self.assertIn("Cisco Supply-Chain Coverage", report)

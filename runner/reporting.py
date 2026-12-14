@@ -60,7 +60,7 @@ def build_normalized(
     expected_set = set(expected_findings)
 
     true_positives = sorted(detected_set & expected_set)
-    missed = sorted(expected_set - detected_set)
+    missed = sorted(expected_set - detected_set) if status == "success" else []
     false_positives = sorted(detected_set - expected_set - set(expected_fp))
 
     return {
@@ -141,7 +141,8 @@ def build_failed_lab_result(scanner: str, server_name: str, expected: dict, erro
 def normalize_mcpscan(raw: Any, server_name: str, expected: dict) -> dict[str, Any]:
     if isinstance(raw, list):
         findings = [
-            result.get("rule_id", result.get("pattern", "unknown"))
+            "command_exec" if str(result.get("rule_id", "")).endswith("detect-command-execution")
+            else result.get("rule_id", result.get("pattern", "unknown"))
             for result in raw
             if isinstance(result, dict)
         ]
@@ -254,27 +255,66 @@ def _map_invariant_issue(code: str, evidence: str) -> str | None:
 
 
 def normalize_invariant(raw: dict, server_name: str, expected: dict) -> dict[str, Any]:
-    """Normalise a `mcp-scan scan --json` payload.
+    """Normalize both the legacy issue-code and current risk-index schemas."""
+    status, findings, error, native_risks = parse_invariant(raw)
+    result = build_normalized(
+        "invariant-scan", server_name, expected, findings,
+        status=status, error=error,
+        notes=[error] if error else [],
+    )
+    result["native_risks"] = native_risks
+    return result
 
-    The CLI emits a dict keyed by the input config-file path. Each value carries
-    `servers` (tool listings) and `issues` (analysis results from api.snyk.io).
-    """
+
+def parse_invariant(raw: dict) -> tuple[str, list[str], str | None, list[str]]:
+    if raw.get("status") in {"failed", "skipped"}:
+        return str(raw["status"]), [], raw.get("error") or raw.get("reason"), []
+
     findings: list[str] = []
-
-    if isinstance(raw, dict):
-        for key, payload in raw.items():
-            if key.startswith("scan_") or not isinstance(payload, dict):
+    native_risks: list[str] = []
+    if "scan_path_responses" in raw:
+        paths = raw["scan_path_responses"]
+        if not isinstance(paths, list) or not paths:
+            return "failed", [], "no scan path responses", []
+        errors: list[str] = []
+        server_count = 0
+        for path in paths:
+            if not isinstance(path, dict):
+                errors.append("invalid scan path response")
                 continue
-            for issue in payload.get("issues") or []:
-                if not isinstance(issue, dict):
+            path_error = path.get("error")
+            if isinstance(path_error, dict) and path_error.get("is_failure"):
+                errors.append(str(path_error.get("message") or path_error.get("category") or "path failure"))
+            for server in path.get("server_risks") or []:
+                if not isinstance(server, dict):
                     continue
-                code = str(issue.get("code", ""))
-                evidence = str((issue.get("extra_data") or {}).get("evidence", ""))
-                mapped = _map_invariant_issue(code, evidence)
-                if mapped:
-                    findings.append(mapped)
+                server_count += 1
+                server_error = server.get("error")
+                if isinstance(server_error, dict) and server_error.get("is_failure"):
+                    errors.append(f"{server.get('name', 'server')}: {server_error.get('message') or server_error.get('category') or 'inspection failure'}")
+                    continue
+                for risk in (server.get("risk_indexes") or {}):
+                    native_risks.append(str(risk))
+                    if risk == "prompt_injection_tool_desc":
+                        findings.append("tool_poisoning")
+        if not server_count and not errors:
+            errors.append("no MCP servers inspected")
+        if errors:
+            return "failed", [], "; ".join(errors), native_risks
+        return "success", sorted(set(findings)), None, sorted(set(native_risks))
 
-    return normalize_lab_result("invariant-scan", raw, server_name, expected, findings)
+    for key, payload in raw.items():
+        if key.startswith("scan_") or not isinstance(payload, dict):
+            continue
+        for issue in payload.get("issues") or []:
+            if not isinstance(issue, dict):
+                continue
+            code = str(issue.get("code", ""))
+            evidence = str((issue.get("extra_data") or {}).get("evidence", ""))
+            mapped = _map_invariant_issue(code, evidence)
+            if mapped:
+                findings.append(mapped)
+    return "success", sorted(set(findings)), None, []
 
 
 def build_failed_ox_result(product_id: str, expected: dict[str, Any], error: str, source_file: Path) -> dict[str, Any]:
@@ -385,10 +425,11 @@ def generate_comparison_report(all_normalized: list[dict[str, Any]]) -> str:
 
     for scanner_name, results in scanners.items():
         lines.append(f"\n## {scanner_name}\n")
-        tp = sum(len(result["true_positives"]) for result in results)
-        fp = sum(len(result["false_positives"]) for result in results)
-        fn = sum(len(result["missed_findings"]) for result in results)
-        total_expected = sum(len(result["expected_findings"]) for result in results)
+        scored = [result for result in results if result.get("status") == "success"]
+        tp = sum(len(result["true_positives"]) for result in scored)
+        fp = sum(len(result["false_positives"]) for result in scored)
+        fn = sum(len(result["missed_findings"]) for result in scored)
+        total_expected = sum(len(result["expected_findings"]) for result in scored)
         success_count = sum(1 for result in results if result.get("status") == "success")
         skipped_count = sum(1 for result in results if result.get("status") == "skipped")
         failed_count = sum(1 for result in results if result.get("status") == "failed")
@@ -701,6 +742,11 @@ def generate_cisco_config_outputs(results_dir: Path, fixture_file: Path) -> list
                 f"unexpected JSON type in {raw_file.name}: {type(raw).__name__}",
                 raw_file,
             )
+        elif not raw.get("scan_results") and raw.get("status", "success") == "success":
+            entry = build_normalized(
+                "cisco-config", key, expected, [], status="skipped",
+                error="no MCP tools enumerated; config command risk is outside YARA tool analysis",
+            )
         else:
             entry = normalize_cisco(raw, key, expected)
             entry["scanner_name"] = "cisco-config"
@@ -793,10 +839,11 @@ def _generate_invariant_config_report(results: list[dict[str, Any]]) -> str:
     lines = ["# Invariant/Snyk Supply-Chain Coverage (mcp-scan config mode against OX research corpus)\n"]
     lines.append(f"Generated: {datetime.now(timezone.utc).isoformat()}\n")
 
-    total_tp = sum(len(r["true_positives"]) for r in results)
-    total_fp = sum(len(r["false_positives"]) for r in results)
-    total_fn = sum(len(r["missed_findings"]) for r in results)
-    total_expected = sum(len(r["expected_findings"]) for r in results)
+    scored = [r for r in results if r.get("status") == "success"]
+    total_tp = sum(len(r["true_positives"]) for r in scored)
+    total_fp = sum(len(r["false_positives"]) for r in scored)
+    total_fn = sum(len(r["missed_findings"]) for r in scored)
+    total_expected = sum(len(r["expected_findings"]) for r in scored)
     successes = sum(1 for r in results if r.get("status", "success") == "success")
 
     lines.append(f"- **Cases scanned**: {len(results)} ({successes} succeeded)")
@@ -834,10 +881,11 @@ def _generate_cisco_config_report(results: list[dict[str, Any]]) -> str:
     lines = ["# Cisco Supply-Chain Coverage (config mode against OX research corpus)\n"]
     lines.append(f"Generated: {datetime.now(timezone.utc).isoformat()}\n")
 
-    total_tp = sum(len(r["true_positives"]) for r in results)
-    total_fp = sum(len(r["false_positives"]) for r in results)
-    total_fn = sum(len(r["missed_findings"]) for r in results)
-    total_expected = sum(len(r["expected_findings"]) for r in results)
+    scored = [r for r in results if r.get("status") == "success"]
+    total_tp = sum(len(r["true_positives"]) for r in scored)
+    total_fp = sum(len(r["false_positives"]) for r in scored)
+    total_fn = sum(len(r["missed_findings"]) for r in scored)
+    total_expected = sum(len(r["expected_findings"]) for r in scored)
     successes = sum(1 for r in results if r.get("status", "success") == "success")
 
     lines.append(f"- **Cases scanned**: {len(results)} ({successes} succeeded)")
@@ -850,7 +898,7 @@ def _generate_cisco_config_report(results: list[dict[str, Any]]) -> str:
     if total_tp + total_fp:
         lines.append(f"- **Precision**: {total_tp/(total_tp+total_fp):.1%}")
     lines.append("")
-    lines.append("> This stage runs `mcp-scanner config --config-path <case>` against the OX research supply-chain corpus. It measures Cisco's *malicious-MCP* detection (its native threat model), not the capability lab.")
+    lines.append("> This stage runs `mcp-scanner config --config-path <case>` against the OX research corpus. YARA analyzes enumerated MCP tools, not config-command safety; cases with no tools are unscored.")
     lines.append("")
 
     lines.append("| Case | Status | Detected | TP | FP | FN |")
@@ -916,61 +964,49 @@ def generate_unknown_lab_config_outputs(results_dir: Path) -> list[dict[str, Any
                     entry[label] = {"status": "failed", "findings": []}
             elif label == "cisco":
                 findings = []
-                if isinstance(raw, dict):
-                    status = str(raw.get("status", "success"))
-                    if status == "failed":
-                        entry[label] = {
-                            "status": "failed",
-                            "findings": [],
-                            "error": raw.get("error") or raw.get("reason"),
-                        }
+                if not isinstance(raw, dict):
+                    entry[label] = {"status": "failed", "findings": [], "error": "invalid JSON shape"}
+                    continue
+                status = str(raw.get("status", "success"))
+                if status == "failed":
+                    entry[label] = {
+                        "status": "failed",
+                        "findings": [],
+                        "error": raw.get("error") or raw.get("reason"),
+                    }
+                    continue
+                if status == "skipped":
+                    entry[label] = {
+                        "status": "skipped",
+                        "findings": [],
+                        "reason": raw.get("reason") or raw.get("error"),
+                    }
+                    continue
+                for tool_result in raw.get("scan_results") or []:
+                    if not isinstance(tool_result, dict) or tool_result.get("is_safe", True):
                         continue
-                    if raw.get("status") == "skipped":
-                        entry[label] = {
-                            "status": "skipped",
-                            "findings": [],
-                            "reason": raw.get("reason") or raw.get("error"),
-                        }
-                        continue
-                    for tool_result in raw.get("scan_results") or []:
-                        if not isinstance(tool_result, dict) or tool_result.get("is_safe", True):
+                    for analyzer_data in (tool_result.get("findings") or {}).values():
+                        if not isinstance(analyzer_data, dict):
                             continue
-                        for analyzer_data in (tool_result.get("findings") or {}).values():
-                            if not isinstance(analyzer_data, dict):
-                                continue
-                            for threat in analyzer_data.get("threat_names") or []:
-                                findings.append(_map_cisco_threat(str(threat)))
-                entry[label] = {"status": "success", "findings": findings}
+                        for threat in analyzer_data.get("threat_names") or []:
+                            findings.append(_map_cisco_threat(str(threat)))
+                entry[label] = {
+                    "status": "success" if raw.get("scan_results") else "skipped",
+                    "findings": findings,
+                }
+                if not raw.get("scan_results"):
+                    entry[label]["reason"] = "no MCP tools enumerated"
             elif label == "invariant":
-                findings = []
                 if isinstance(raw, dict):
-                    status = str(raw.get("status", "success"))
-                    if status == "failed":
-                        entry[label] = {
-                            "status": "failed",
-                            "findings": [],
-                            "error": raw.get("error") or raw.get("reason"),
-                        }
-                        continue
-                    if raw.get("status") == "skipped":
-                        entry[label] = {
-                            "status": "skipped",
-                            "findings": [],
-                            "reason": raw.get("reason") or raw.get("error"),
-                        }
-                        continue
-                    for key, payload in raw.items():
-                        if not isinstance(payload, dict) or key.startswith("scan_"):
-                            continue
-                        for issue in payload.get("issues") or []:
-                            if not isinstance(issue, dict):
-                                continue
-                            code = str(issue.get("code", ""))
-                            evidence = str((issue.get("extra_data") or {}).get("evidence", ""))
-                            mapped = _map_invariant_issue(code, evidence)
-                            if mapped:
-                                findings.append(mapped)
-                entry[label] = {"status": "success", "findings": findings}
+                    status, findings, error, native_risks = parse_invariant(raw)
+                    entry[label] = {
+                        "status": status, "findings": findings,
+                        "native_risks": native_risks,
+                    }
+                    if error:
+                        entry[label]["error"] = error
+                else:
+                    entry[label] = {"status": "failed", "findings": [], "error": "invalid JSON shape"}
 
     if not discovered:
         return []
@@ -1212,10 +1248,12 @@ def _generate_unknown_lab_report(
         "Two fixture categories: **sanitizer_bypass** are CVE-2026-40933 / CVE-2026-30625 patterns "
         "from the OX research blog — the canonical Flowise/Upsonic command-input sanitizer treats "
         "them as safe (allowed command + no blocked special character) but the runtime interprets a "
-        "subsequent argument and executes arbitrary code. A scanner that misses these is letting a "
-        "known supply-chain RCE through. **honest_baseline** are non-malicious configs straight from "
-        "the Flowise / Upsonic docs — flags here are scanner false positives against real-world paste "
-        "targets.\n"
+        "subsequent argument and executes arbitrary code. A config linter may flag this before "
+        "launch; a tool-metadata scanner needs a running MCP server and may be inapplicable. "
+        "**honest_baseline** are non-malicious configs straight from "
+        "the Flowise / Upsonic docs. A BLOCK on these may be an expected restrictive "
+        "config-execution policy rather than a false positive; interpret it in the scanner's "
+        "threat model.\n"
     )
     if not config_results:
         lines.append("No config-mode raw results were found yet.")

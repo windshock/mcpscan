@@ -45,7 +45,9 @@ The lab was also used to tune `mcp-guard`. Interpret recall as coverage of this 
 
 The single source-only FN is `authless_endpoint` on `vuln-authless` — a runtime property no static scan can reach. The live endpoint stage closes it. `expected_false_positives` are documented per-server in [`runner/expected-findings.json`](runner/expected-findings.json) (e.g., FastMCP's unenforced auth defaults are tolerated for normal servers).
 
-The live workflow writes to `results/`, including the published comparison. Use a clean checkout to verify the archived scores. A fresh build can resolve different scanner versions, and hosted analysis can change over time. The Snyk stage is skipped without `SNYK_TOKEN`.
+The live workflow writes to `results/`, including the published comparison. Use a clean checkout to verify the archived scores. The table above is the May 8 archive, not a prediction for a fresh run. Its MCPScan 0/24 row also reflects a missing `detect-command-execution` rule mapping in the old normalizer, not an absence of raw hits. The runner now pins the tested Cisco, Snyk Agent Scan, Semgrep, and MCPScan versions; the Snyk stage is skipped without `SNYK_TOKEN`.
+
+On December 14, 2026, a fresh Docker run completed all 11 lab-server scans and the Unknown-Lab source/config stages. With the corrected rule mapping, MCPScan found 2/24 labels and Cisco YARA found 2/24; mcp-guard source plus endpoint found 24/24 on this lab. Snyk produced no score: 9 remote scans hit its public daily limit and 2 were blocked by its WAF. In the 14 OX config fixtures, Cisco enumerated no MCP tools and Snyk could not start the fixture servers, so neither result is counted as a vulnerability miss. These are different scanner threat models, and the synthetic lab was developed alongside mcp-guard; do not treat its recall as an independent head-to-head product ranking.
 
 ## Unknown-Lab (blind test on real releases)
 
@@ -218,6 +220,8 @@ docker compose down
 ```
 
 `runner/run-scans.sh` is a container-internal entrypoint. Do not run it directly from the host shell; use `docker compose run --rm runner`.
+
+The default runner includes OX and Unknown-Lab config scans. Snyk config mode uses `--dangerously-run-mcp-servers`, so fixture commands may actually launch inside the runner container. Run this only on a disposable Docker host, do not mount a Docker socket or host secrets into the runner, and review `status` and `error` in the raw/normalized JSON before interpreting recall. Some fixtures need `docker` or `npx`, which are not installed in the runner; their startup failures are not scored as missed detections. Use `docker compose run --rm -e SKIP_CONFIG_SCANS=1 runner` for a partial source/endpoint-only run.
 
 ## Recommended Workflow
 

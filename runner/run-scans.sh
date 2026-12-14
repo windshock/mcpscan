@@ -314,7 +314,9 @@ if [[ ! -f "$OX_FIXTURE" ]]; then
   OX_FIXTURE="/servers/../guard/tests/fixtures/ox_research_cases.json"
 fi
 
-if [[ -f "$OX_FIXTURE" ]]; then
+if [[ "${SKIP_CONFIG_SCANS:-0}" == "1" ]]; then
+  echo ">>> Skipping config-mode stages (SKIP_CONFIG_SCANS=1)"
+elif [[ -f "$OX_FIXTURE" ]]; then
   echo ""
   echo ">>> Running Cisco mcp-scanner (config mode against OX research corpus)"
   ox_tmp="$(mktemp -d)"
@@ -342,8 +344,8 @@ fi
 
 # ── Invariant/Snyk mcp-scan (remote SSE) ─────────
 # `mcp-scan` (renamed `snyk-agent-scan`) calls api.snyk.io to analyse tool
-# descriptions, requires SNYK_TOKEN. Without one, `issues` is always empty —
-# we still record the run so the comparison report shows the dependency
+# descriptions, requires SNYK_TOKEN. Without one, hosted risk analysis is
+# unavailable — we still record the run so the comparison report shows the dependency
 # explicitly instead of silently zero.
 if [[ -z "${SNYK_TOKEN:-}" ]]; then
   echo ""
@@ -371,13 +373,13 @@ json.dump({"mcpServers": {name.replace("-", "_"): {"type": "sse", "url": url}}},
 PY
     echo "  Scanning $server ($endpoint)..."
     run_stdout_scanner_json "invariant-scan" "$server" "$endpoint" "$RAW_DIR/invariant-scan/${server}.json" "0 1 2" \
-      snyk-agent-scan scan --json --server-timeout 30 "$cfg"
+      snyk-agent-scan scan --json --dangerously-run-mcp-servers --server-timeout 30 "$cfg"
   done
   rm -rf "$inv_tmp"
 fi
 
 # ── Invariant/Snyk mcp-scan (config-mode against OX corpus) ──
-if [[ -n "${SNYK_TOKEN:-}" && -f "$OX_FIXTURE" ]]; then
+if [[ "${SKIP_CONFIG_SCANS:-0}" != "1" && -n "${SNYK_TOKEN:-}" && -f "$OX_FIXTURE" ]]; then
   echo ""
   echo ">>> Running Invariant/Snyk mcp-scan (config mode against OX research corpus)"
   ox_inv_tmp="$(mktemp -d)"
@@ -441,7 +443,7 @@ fi
 # all three config-mode scanners against it. None of these examples are
 # malicious. Cisco config-mode and Snyk's config scan may launch stdio servers
 # to enumerate tools, so this is lab-only and uses docs-derived fixtures.
-if [[ -d /unknown-configs ]]; then
+if [[ "${SKIP_CONFIG_SCANS:-0}" != "1" && -d /unknown-configs ]]; then
   uconfigs=( /unknown-configs/*.json )
   if [[ ${#uconfigs[@]} -gt 0 ]] && [[ -f "${uconfigs[0]}" ]]; then
     echo ""
